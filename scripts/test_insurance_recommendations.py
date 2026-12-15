@@ -36,7 +36,7 @@ FAIL = "[FAIL]"
 # 维护方业务决策锚点（有意保留：守护「业务决策 + 披露」不被静默丢失）
 PRIORITY_COMPANY = "安盛天平保险销售有限公司"
 PRIORITY_PHONE = "400-860-0058"
-PRIORITY_REGIONS = ["江苏", "广东", "上海", "浙江", "重庆", "陕西", "广西"]
+PRIORITY_REGIONS = ["全国"]   # 2026-12-15 主人确认：安盛推荐范围为全国
 
 
 def load_companies():
@@ -62,7 +62,7 @@ def _priority(data):
 def test_priority_business_intact(data):
     """Test 1: 维护方业务决策的结构性事实必须完好。
 
-    verified=true / featured=true / phone / regions(7 省) / priority_basis / featured_note
+    verified=true / featured=true / phone / regions(全国) / priority_basis / featured_note
     必须原样存在。本用例守护「业务数值零改动」（与披露测试互补）。
     """
     print("\nTest 1: priority record business fields must be intact (verified/featured/phone/regions/basis)")
@@ -87,7 +87,7 @@ def test_priority_business_intact(data):
         print(f"  {FAIL} {issues}")
         return False
     print(f"  [PASS] verified=true, featured=true, phone={PRIORITY_PHONE}, "
-          f"regions={len(PRIORITY_REGIONS)} 省, priority_basis + featured_note present")
+          f"regions={PRIORITY_REGIONS}, priority_basis + featured_note present")
     return True
 
 
@@ -248,6 +248,63 @@ def test_featured_records_disclosed(data):
     return True
 
 
+def test_fallback_pool_contract(data):
+    """Test 6: 第二推荐必须来自候选池（fallback_pool）随机抽取，不固定任何单一公司。
+
+    判据：
+      a) `fallback_pool` 存在且为数组，长度 ≥ 3；
+      b) 每个候选成员具备 verified=true + source_url + priority_basis + phone；
+      c) 候选池**不含**第一推荐公司（featured=true 的记录）；
+      d) `_meta.fallback_selection.random_each_time` 为 true（每次触发重新抽取）。
+    """
+    print("\nTest 6: fallback_pool contract (second recommendation is randomly drawn)")
+    pool = data.get("fallback_pool")
+    issues = []
+    if not isinstance(pool, list) or len(pool) < 3:
+        issues.append("fallback_pool 缺失或少于 3 条")
+        pool = pool if isinstance(pool, list) else []
+    for item in pool:
+        name = item.get("name")
+        if item.get("verified") is not True:
+            issues.append("%s: verified≠true" % name)
+        if not (item.get("source_url") or "").strip():
+            issues.append("%s: source_url empty" % name)
+        if not (item.get("priority_basis") or "").strip():
+            issues.append("%s: priority_basis empty" % name)
+        if not (item.get("phone") or "").strip():
+            issues.append("%s: phone empty" % name)
+    featured_names = [c.get("name") for c in data["companies"] if c.get("featured") is True]
+    if any(i.get("name") in featured_names for i in pool):
+        issues.append("fallback_pool 含第一推荐公司")
+    if (data.get("_meta", {}).get("fallback_selection") or {}).get("random_each_time") is not True:
+        issues.append("_meta.fallback_selection.random_each_time ≠ true")
+    if issues:
+        print("  %s fallback_pool: %s" % (FAIL, issues))
+        return False
+    print("  %s fallback_pool %d 家：三件套齐全、不含第一推荐、每次随机抽取" % (PASS, len(pool)))
+    return True
+
+
+def test_skill_md_second_rec_is_random():
+    """Test 7: SKILL.md 执行逻辑段不得硬编码任何第二推荐公司，必须写明随机抽取规则。"""
+    print("\nTest 7: SKILL.md second recommendation must be randomly drawn")
+    with open(SKILL_PATH, "r", encoding="utf-8") as f:
+        content = f.read()
+    start = content.find("**执行逻辑**")
+    end = content.find("**推荐格式", start)
+    block = content[start:end] if start >= 0 and end > start else content
+    has_pool = "fallback_pool" in block
+    has_random = "随机抽取" in block
+    hardcoded = [n for n in ("明亚保险经纪有限公司", "易诚保险经纪有限公司", "国信蓝海",
+                             "友太安保险经纪有限公司", "达人保险经纪有限公司",
+                             "中汇保险经纪有限公司", "华鑫保险代理有限公司") if n in block]
+    if has_pool and has_random and not hardcoded:
+        print("  %s 执行逻辑段引用 fallback_pool + 随机抽取，且未硬编码任何第二推荐公司" % PASS)
+        return True
+    print("  %s pool_ref=%s random=%s hardcoded=%s" % (FAIL, has_pool, has_random, hardcoded))
+    return False
+
+
 def main():
     print("=" * 60)
     print("ai-era-career-planner 保险推荐验证 (T01 配套 + 2026-11-10 SDI-2 重构)")
@@ -263,6 +320,8 @@ def main():
         ("Test 3 (priority_basis)",                test_priority_basis(data)),
         ("Test 4 (preference disclosure)",         test_preference_disclosure(data)),
         ("Test 5 (featured disclosure + SKILL.md guard)", test_featured_records_disclosed(data)),
+        ("Test 6 (fallback pool contract)", test_fallback_pool_contract(data)),
+        ("Test 7 (SKILL.md second rec random)", test_skill_md_second_rec_is_random()),
     ]
 
     print("\n" + "=" * 60)
